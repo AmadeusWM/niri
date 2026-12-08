@@ -215,6 +215,19 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(last = true, required = true))]
         command: Vec<String>,
     },
+    /// Spawn a command whose windows open on a given workspace, without focus.
+    ///
+    /// The command gets an xdg-activation token that names the workspace. Windows that open
+    /// with it go to that workspace instead of the focused one, and the token doesn't focus them
+    /// if they present it later. Windows that don't use the token open as with `spawn`.
+    SpawnOnWorkspace {
+        /// Reference (index, name or id) of the workspace to open the windows on.
+        #[cfg_attr(feature = "clap", arg(long))]
+        workspace: WorkspaceReferenceArg,
+        /// Command to spawn.
+        #[cfg_attr(feature = "clap", arg(last = true, required = true))]
+        command: Vec<String>,
+    },
     /// Spawn a command through the shell.
     SpawnSh {
         /// Command to run.

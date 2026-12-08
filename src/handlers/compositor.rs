@@ -18,7 +18,7 @@ use smithay::wayland::shell::xdg::ToplevelCachedState;
 use smithay::wayland::shm::{ShmHandler, ShmState};
 
 use super::xdg_shell::add_mapped_toplevel_pre_commit_hook;
-use crate::handlers::XDG_ACTIVATION_TOKEN_TIMEOUT;
+use crate::handlers::{SpawnTarget, XDG_ACTIVATION_TOKEN_TIMEOUT};
 use crate::layout::{ActivateWindow, AddWindowTarget, LayoutElement as _};
 use crate::niri::{CastTarget, ClientState, LockState, State};
 use crate::utils::transaction::Transaction;
@@ -144,6 +144,16 @@ impl CompositorHandler for State {
                         )
                     };
 
+                    // A window from a spawn-on-workspace launch opens on that workspace, unless a
+                    // window rule placed it.
+                    let spawn_target = activation_token_data
+                        .as_ref()
+                        .filter(|token| token.timestamp.elapsed() < XDG_ACTIVATION_TOKEN_TIMEOUT)
+                        .and_then(|token| token.user_data.get::<SpawnTarget>())
+                        .map(|target| target.0)
+                        .filter(|id| self.niri.layout.find_workspace_by_id(*id).is_some());
+                    let workspace_id = workspace_id.or(spawn_target);
+
                     // The GTK about dialog sets min/max size after the initial configure but
                     // before mapping, so we need to compute open_floating at the last possible
                     // moment, that is here.
@@ -158,6 +168,11 @@ impl CompositorHandler for State {
                         }
                     });
                     let activate = activate.unwrap_or_else(|| {
+                        // It was launched to open elsewhere, so it doesn't take the focus.
+                        if spawn_target.is_some() {
+                            return ActivateWindow::No;
+                        }
+
                         // Check the token timestamp again in case the window took a while between
                         // requesting activation and mapping.
                         let token = activation_token_data.filter(|token| {

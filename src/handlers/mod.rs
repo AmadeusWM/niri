@@ -15,7 +15,7 @@ use std::time::Duration;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{InputEvent, TabletToolDescriptor};
-use smithay::desktop::{PopupKind, PopupManager};
+use smithay::desktop::{PopupKind, PopupManager, Window};
 use smithay::input::dnd::{self, DnDGrab, DndGrabHandler, DndTarget};
 use smithay::input::pointer::{self, CursorIcon, CursorImageStatus, Focus, PointerHandle};
 use smithay::input::tablet::TabletSeatHandler;
@@ -740,6 +740,11 @@ impl GammaControlHandler for State {
 
 struct UrgentOnlyMarker;
 
+/// The workspace a `spawn-on-workspace` launch's windows belong on, kept with its activation
+/// token. Windows that open with the token go there without focus; a window presenting it later
+/// is moved there, also without focus.
+pub struct SpawnTarget(pub WorkspaceId);
+
 impl XdgActivationHandler for State {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.niri.activation_state
@@ -798,6 +803,25 @@ impl XdgActivationHandler for State {
         surface: WlSurface,
     ) {
         if token_data.timestamp.elapsed() < XDG_ACTIVATION_TOKEN_TIMEOUT {
+            // A window presenting its own spawn-on-workspace token after it opened: put it on its
+            // workspace rather than taking the person there.
+            let target = token_data
+                .user_data
+                .get::<SpawnTarget>()
+                .map(|target| target.0);
+            if let Some(target) = target {
+                let window = self
+                    .niri
+                    .layout
+                    .find_window_and_output(&surface)
+                    .map(|(mapped, _)| mapped.window.clone());
+                if let Some(window) = window {
+                    self.move_window_to_spawn_target(&window, target);
+                    self.niri.activation_state.remove_token(&token);
+                    return;
+                }
+            }
+
             if let Some((mapped, _)) = self.niri.layout.find_window_and_output_mut(&surface) {
                 let window = mapped.window.clone();
                 match mapped.rules().on_xdg_activate {
@@ -828,6 +852,29 @@ impl XdgActivationHandler for State {
         }
 
         self.niri.activation_state.remove_token(&token);
+    }
+}
+
+impl State {
+    /// Moves a window to the workspace its launch named, without focusing it.
+    fn move_window_to_spawn_target(&mut self, window: &Window, target: WorkspaceId) {
+        let reference = niri_config::WorkspaceReference::Id(target.get());
+        let Some((output, index)) = self.niri.find_output_and_workspace_index(reference) else {
+            return;
+        };
+        match output {
+            Some(output) => self.niri.layout.move_to_output(
+                Some(window),
+                &output,
+                Some(index),
+                ActivateWindow::No,
+            ),
+            None => self
+                .niri
+                .layout
+                .move_to_workspace(Some(window), index, ActivateWindow::No),
+        }
+        self.niri.queue_redraw_all();
     }
 }
 

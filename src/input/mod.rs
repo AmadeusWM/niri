@@ -54,6 +54,7 @@ use self::spatial_movement_grab::SpatialMovementGrab;
 use crate::dbus::freedesktop_a11y::KbMonBlock;
 #[cfg(feature = "dbus")]
 use crate::dbus::gnome_shell::GlobalShortcutsPortalBinds;
+use crate::handlers::SpawnTarget;
 use crate::input::click_grab::ClickGrab;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
@@ -995,6 +996,22 @@ impl State {
             Action::SpawnSh(command) => {
                 let (token, _) = self.niri.activation_state.create_external_token(None);
                 self.spawner.spawn_sh(command, Some(token.clone()));
+            }
+            Action::SpawnOnWorkspace(reference, command) => {
+                let workspace = self
+                    .niri
+                    .layout
+                    .find_workspace_by_ref(reference)
+                    .map(|ws| ws.id());
+                let (token, data) = self.niri.activation_state.create_external_token(None);
+                match workspace {
+                    Some(workspace) => {
+                        data.user_data.insert_if_missing(|| SpawnTarget(workspace));
+                    }
+                    None => warn!("spawn-on-workspace: no such workspace, spawning normally"),
+                }
+                let token = token.clone();
+                self.spawner.spawn(command, Some(token));
             }
             Action::DoScreenTransition(delay_ms) => {
                 self.backend.with_primary_renderer(|renderer| {
